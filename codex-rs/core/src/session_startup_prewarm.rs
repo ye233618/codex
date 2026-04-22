@@ -225,6 +225,9 @@ async fn schedule_startup_prewarm_inner(
         .turn_metadata_state
         .current_header_value();
     let mut client_session = session.services.model_client.new_session();
+    if let Some(api_auth) = session.thread_agent_task_auth_provider().await? {
+        client_session.set_api_auth_override(api_auth);
+    }
     client_session
         .prewarm_websocket(
             &startup_prompt,

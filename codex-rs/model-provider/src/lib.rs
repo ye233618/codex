@@ -3,6 +3,7 @@ mod auth;
 mod bearer_auth_provider;
 mod provider;
 
+pub use auth::auth_provider_from_agent_task;
 pub use auth::auth_provider_from_auth;
 pub use auth::unauthenticated_auth_provider;
 pub use bearer_auth_provider::BearerAuthProvider;

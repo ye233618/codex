@@ -213,6 +213,7 @@ pub struct ModelClient {
 pub struct ModelClientSession {
     client: ModelClient,
     websocket_session: WebsocketSession,
+    api_auth_override: Option<SharedAuthProvider>,
     /// Turn state for sticky routing.
     ///
     /// This is an `OnceLock` that stores the turn state value received from the server
@@ -333,6 +334,7 @@ impl ModelClient {
         ModelClientSession {
             client: self.clone(),
             websocket_session: self.take_cached_websocket_session(),
+            api_auth_override: None,
             turn_state: Arc::new(OnceLock::new()),
         }
     }
@@ -811,6 +813,18 @@ impl Drop for ModelClientSession {
 }
 
 impl ModelClientSession {
+    pub fn set_api_auth_override(&mut self, api_auth: SharedAuthProvider) {
+        self.api_auth_override = Some(api_auth);
+    }
+
+    async fn current_client_setup(&self) -> Result<CurrentClientSetup> {
+        let mut client_setup = self.client.current_client_setup().await?;
+        if let Some(api_auth_override) = self.api_auth_override.as_ref() {
+            client_setup.api_auth = Arc::clone(api_auth_override);
+        }
+        Ok(client_setup)
+    }
+
     pub(crate) fn reset_websocket_session(&mut self) {
         self.websocket_session.connection = None;
         self.websocket_session.last_request = None;
@@ -1016,7 +1030,7 @@ impl ModelClientSession {
             return Ok(());
         }
 
-        let client_setup = self.client.current_client_setup().await.map_err(|err| {
+        let client_setup = self.current_client_setup().await.map_err(|err| {
             ApiError::Stream(format!(
                 "failed to build websocket prewarm client setup: {err}"
             ))
@@ -1174,7 +1188,7 @@ impl ModelClientSession {
             .map(AuthManager::unauthorized_recovery);
         let mut pending_retry = PendingUnauthorizedRetry::default();
         loop {
-            let client_setup = self.client.current_client_setup().await?;
+            let client_setup = self.current_client_setup().await?;
             let transport = ReqwestTransport::new(build_reqwest_client());
             let request_auth_context = AuthRequestTelemetryContext::new(
                 client_setup.auth.as_ref().map(CodexAuth::auth_mode),
@@ -1263,7 +1277,7 @@ impl ModelClientSession {
             .map(AuthManager::unauthorized_recovery);
         let mut pending_retry = PendingUnauthorizedRetry::default();
         loop {
-            let client_setup = self.client.current_client_setup().await?;
+            let client_setup = self.current_client_setup().await?;
             let request_auth_context = AuthRequestTelemetryContext::new(
                 client_setup.auth.as_ref().map(CodexAuth::auth_mode),
                 client_setup.api_auth.as_ref(),

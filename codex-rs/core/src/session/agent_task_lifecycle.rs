@@ -1,7 +1,11 @@
+use codex_api::SharedAuthProvider;
 use codex_features::Feature;
 use codex_login::auth::AgentIdentityAuth;
+use codex_protocol::error::Result;
 use codex_protocol::protocol::RolloutItem;
 use codex_protocol::protocol::SessionAgentTask;
+use codex_protocol::protocol::SessionAgentTaskKind;
+use codex_protocol::protocol::SessionStateUpdate;
 use tracing::debug;
 
 use crate::session::session::Session;
@@ -69,6 +73,51 @@ impl Session {
         }
     }
 
+    pub(crate) async fn thread_agent_task_auth_provider(
+        &self,
+    ) -> Result<Option<SharedAuthProvider>> {
+        let Some(auth) = self.current_agent_identity_auth().await? else {
+            return Ok(None);
+        };
+        let agent_runtime_id = auth.record().agent_runtime_id.clone();
+
+        if let Some(agent_task) = self.valid_thread_agent_task(&agent_runtime_id).await {
+            return Ok(Some(codex_model_provider::auth_provider_from_agent_task(
+                auth, agent_task,
+            )));
+        }
+
+        let chatgpt_base_url = {
+            let state = self.state.lock().await;
+            Some(
+                state
+                    .session_configuration
+                    .original_config_do_not_use
+                    .chatgpt_base_url
+                    .clone(),
+            )
+        };
+        let task_id = auth.register_task(chatgpt_base_url).await?;
+        let agent_task = SessionAgentTask {
+            agent_runtime_id,
+            task_id,
+            kind: SessionAgentTaskKind::Thread,
+        };
+
+        {
+            let mut state = self.state.lock().await;
+            state.set_agent_task(agent_task.clone());
+        }
+        self.persist_rollout_items(&[RolloutItem::SessionState(SessionStateUpdate {
+            agent_task: Some(agent_task.clone()),
+        })])
+        .await;
+
+        Ok(Some(codex_model_provider::auth_provider_from_agent_task(
+            auth, agent_task,
+        )))
+    }
+
     pub(crate) async fn current_agent_identity_auth(
         &self,
     ) -> std::io::Result<Option<AgentIdentityAuth>> {
@@ -81,6 +130,14 @@ impl Session {
             .auth_manager
             .agent_identity_auth(use_agent_identity, session_source)
             .await
+    }
+
+    async fn valid_thread_agent_task(&self, agent_runtime_id: &str) -> Option<SessionAgentTask> {
+        let state = self.state.lock().await;
+        state.agent_task().filter(|agent_task| {
+            agent_task.kind == SessionAgentTaskKind::Thread
+                && agent_task.agent_runtime_id == agent_runtime_id
+        })
     }
 }
 

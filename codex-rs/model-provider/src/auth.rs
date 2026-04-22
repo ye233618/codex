@@ -1,13 +1,20 @@
 use std::sync::Arc;
 
 use codex_agent_identity::AgentIdentityKey;
+use codex_agent_identity::AgentRuntimeId;
 use codex_agent_identity::AgentTaskAuthorizationTarget;
+use codex_agent_identity::AgentTaskId;
+use codex_agent_identity::AgentTaskKind;
+use codex_agent_identity::RegisteredAgentTask;
 use codex_agent_identity::authorization_header_for_agent_task;
+use codex_agent_identity::authorization_header_for_registered_task;
 use codex_api::AuthProvider;
 use codex_api::SharedAuthProvider;
 use codex_login::AuthManager;
 use codex_login::CodexAuth;
 use codex_model_provider_info::ModelProviderInfo;
+use codex_protocol::protocol::SessionAgentTask;
+use codex_protocol::protocol::SessionAgentTaskKind;
 use http::HeaderMap;
 use http::HeaderValue;
 
@@ -16,28 +23,41 @@ use crate::bearer_auth_provider::BearerAuthProvider;
 #[derive(Clone, Debug)]
 struct AgentIdentityAuthProvider {
     auth: codex_login::auth::AgentIdentityAuth,
+    task: Option<SessionAgentTask>,
 }
 
 impl AuthProvider for AgentIdentityAuthProvider {
     fn add_auth_headers(&self, headers: &mut HeaderMap) {
         let record = self.auth.record();
-        let header_value = self
-            .auth
-            .process_task_id()
-            .ok_or_else(|| std::io::Error::other("agent identity process task is not initialized"))
-            .and_then(|task_id| {
-                authorization_header_for_agent_task(
-                    AgentIdentityKey {
-                        agent_runtime_id: &record.agent_runtime_id,
-                        private_key_pkcs8_base64: &record.agent_private_key,
-                    },
-                    AgentTaskAuthorizationTarget {
-                        agent_runtime_id: &record.agent_runtime_id,
-                        task_id,
-                    },
-                )
-                .map_err(std::io::Error::other)
-            });
+        let header_value = match self.task.as_ref() {
+            Some(task) => authorization_header_for_registered_task(
+                AgentIdentityKey {
+                    agent_runtime_id: &record.agent_runtime_id,
+                    private_key_pkcs8_base64: &record.agent_private_key,
+                },
+                &registered_agent_task_from_session_task(task),
+            )
+            .map_err(std::io::Error::other),
+            None => self
+                .auth
+                .process_task_id()
+                .ok_or_else(|| {
+                    std::io::Error::other("agent identity process task is not initialized")
+                })
+                .and_then(|task_id| {
+                    authorization_header_for_agent_task(
+                        AgentIdentityKey {
+                            agent_runtime_id: &record.agent_runtime_id,
+                            private_key_pkcs8_base64: &record.agent_private_key,
+                        },
+                        AgentTaskAuthorizationTarget {
+                            agent_runtime_id: &record.agent_runtime_id,
+                            task_id,
+                        },
+                    )
+                    .map_err(std::io::Error::other)
+                }),
+        };
 
         if let Ok(header_value) = header_value
             && let Ok(header) = HeaderValue::from_str(&header_value)
@@ -53,6 +73,17 @@ impl AuthProvider for AgentIdentityAuthProvider {
             let _ = headers.insert("X-OpenAI-Fedramp", HeaderValue::from_static("true"));
         }
     }
+}
+
+fn registered_agent_task_from_session_task(task: &SessionAgentTask) -> RegisteredAgentTask {
+    RegisteredAgentTask::new(
+        AgentRuntimeId::new(task.agent_runtime_id.clone()),
+        AgentTaskId::new(task.task_id.clone()),
+        match task.kind {
+            SessionAgentTaskKind::Thread => AgentTaskKind::Thread,
+            SessionAgentTaskKind::Background => AgentTaskKind::Background,
+        },
+    )
 }
 
 // Some providers are meant to send no auth headers. Examples include local OSS
@@ -112,9 +143,10 @@ fn bearer_auth_for_provider(
 /// Builds request-header auth for a first-party Codex auth snapshot.
 pub fn auth_provider_from_auth(auth: &CodexAuth) -> SharedAuthProvider {
     match auth {
-        CodexAuth::AgentIdentity(auth) => {
-            Arc::new(AgentIdentityAuthProvider { auth: auth.clone() })
-        }
+        CodexAuth::AgentIdentity(auth) => Arc::new(AgentIdentityAuthProvider {
+            auth: auth.clone(),
+            task: None,
+        }),
         CodexAuth::ApiKey(_) | CodexAuth::Chatgpt(_) | CodexAuth::ChatgptAuthTokens(_) => {
             Arc::new(BearerAuthProvider {
                 token: auth.get_token().ok(),
@@ -123,6 +155,16 @@ pub fn auth_provider_from_auth(auth: &CodexAuth) -> SharedAuthProvider {
             })
         }
     }
+}
+
+pub fn auth_provider_from_agent_task(
+    auth: codex_login::auth::AgentIdentityAuth,
+    task: SessionAgentTask,
+) -> SharedAuthProvider {
+    Arc::new(AgentIdentityAuthProvider {
+        auth,
+        task: Some(task),
+    })
 }
 
 #[cfg(test)]

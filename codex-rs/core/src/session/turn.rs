@@ -368,8 +368,18 @@ pub(crate) async fn run_turn(
 
     // `ModelClientSession` is turn-scoped and caches WebSocket + sticky routing state, so we reuse
     // one instance across retries within this turn.
+    let thread_agent_task_auth_provider = match sess.thread_agent_task_auth_provider().await {
+        Ok(auth_provider) => auth_provider,
+        Err(err) => {
+            error!("failed to initialize thread agent task auth: {err:#}");
+            return None;
+        }
+    };
     let mut client_session =
         prewarmed_client_session.unwrap_or_else(|| sess.services.model_client.new_session());
+    if let Some(api_auth) = thread_agent_task_auth_provider {
+        client_session.set_api_auth_override(api_auth);
+    }
     // Pending input is drained into history before building the next model request.
     // However, we defer that drain until after sampling in two cases:
     // 1. At the start of a turn, so the fresh user prompt in `input` gets sampled first.
