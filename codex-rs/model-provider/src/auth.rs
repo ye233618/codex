@@ -167,10 +167,46 @@ pub fn auth_provider_from_agent_task(
     })
 }
 
+pub async fn background_auth_provider_from_auth(
+    auth: &CodexAuth,
+    chatgpt_base_url: Option<String>,
+) -> std::io::Result<SharedAuthProvider> {
+    match auth {
+        CodexAuth::AgentIdentity(auth) => {
+            background_auth_provider_from_agent_identity_auth(auth.clone(), chatgpt_base_url).await
+        }
+        CodexAuth::ApiKey(_) | CodexAuth::Chatgpt(_) | CodexAuth::ChatgptAuthTokens(_) => {
+            Ok(auth_provider_from_auth(auth))
+        }
+    }
+}
+
+pub async fn background_auth_provider_from_agent_identity_auth(
+    auth: codex_login::auth::AgentIdentityAuth,
+    chatgpt_base_url: Option<String>,
+) -> std::io::Result<SharedAuthProvider> {
+    auth.ensure_background_task(chatgpt_base_url).await?;
+    let task_id = auth.background_task_id().ok_or_else(|| {
+        std::io::Error::other("agent identity background task is not initialized")
+    })?;
+    Ok(auth_provider_from_agent_task(
+        auth.clone(),
+        SessionAgentTask {
+            agent_runtime_id: auth.record().agent_runtime_id.clone(),
+            task_id: task_id.to_string(),
+            kind: SessionAgentTaskKind::Background,
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
+    use codex_agent_identity::generate_agent_key_material;
+    use codex_login::auth::AgentIdentityAuthRecord;
     use codex_model_provider_info::WireApi;
     use codex_model_provider_info::create_oss_provider_with_base_url;
+    use codex_protocol::account::PlanType;
+    use pretty_assertions::assert_eq;
 
     use super::*;
 
@@ -181,5 +217,49 @@ mod tests {
         let auth = resolve_provider_auth(/*auth*/ None, &provider).expect("auth should resolve");
 
         assert!(auth.to_auth_headers().is_empty());
+    }
+
+    #[test]
+    fn agent_task_auth_provider_preserves_account_routing_headers() {
+        let key_material = generate_agent_key_material().expect("generate key material");
+        let auth = codex_login::auth::AgentIdentityAuth::new(AgentIdentityAuthRecord {
+            agent_runtime_id: "agent-runtime-1".to_string(),
+            agent_private_key: key_material.private_key_pkcs8_base64,
+            account_id: "account-1".to_string(),
+            chatgpt_user_id: "user-1".to_string(),
+            email: "agent@example.com".to_string(),
+            plan_type: PlanType::Plus,
+            chatgpt_account_is_fedramp: true,
+            registered_at: None,
+        });
+        let provider = auth_provider_from_agent_task(
+            auth,
+            SessionAgentTask {
+                agent_runtime_id: "agent-runtime-1".to_string(),
+                task_id: "background-task-1".to_string(),
+                kind: SessionAgentTaskKind::Background,
+            },
+        );
+
+        let headers = provider.to_auth_headers();
+
+        assert!(
+            headers
+                .get(http::header::AUTHORIZATION)
+                .and_then(|value| value.to_str().ok())
+                .is_some_and(|value| value.starts_with("AgentAssertion "))
+        );
+        assert_eq!(
+            headers
+                .get("ChatGPT-Account-ID")
+                .and_then(|value| value.to_str().ok()),
+            Some("account-1")
+        );
+        assert_eq!(
+            headers
+                .get("X-OpenAI-Fedramp")
+                .and_then(|value| value.to_str().ok()),
+            Some("true")
+        );
     }
 }
