@@ -2862,6 +2862,61 @@ async fn session_update_settings_keeps_runtime_cwds_absolute() {
 }
 
 #[tokio::test]
+async fn new_turn_recomputes_user_instructions_for_updated_cwd() {
+    let (session, turn_context) = make_session_and_context().await;
+    let workspace = turn_context.cwd.clone();
+    let cwd_one = workspace.join("agents_one");
+    let cwd_two = workspace.join("agents_two");
+    std::fs::create_dir_all(cwd_one.as_path()).expect("create agents_one");
+    std::fs::create_dir_all(cwd_two.as_path()).expect("create agents_two");
+    std::fs::write(
+        cwd_one.join("AGENTS.md"),
+        "# AGENTS one\n\n<INSTRUCTIONS>\nTurn one agents instructions.\n</INSTRUCTIONS>\n",
+    )
+    .expect("write AGENTS one");
+    std::fs::write(
+        cwd_two.join("AGENTS.md"),
+        "# AGENTS two\n\n<INSTRUCTIONS>\nTurn two agents instructions.\n</INSTRUCTIONS>\n",
+    )
+    .expect("write AGENTS two");
+
+    let first_turn = session
+        .new_turn_with_sub_id(
+            "sub-1".to_string(),
+            SessionSettingsUpdate {
+                cwd: Some(cwd_one.to_path_buf()),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("first turn should start");
+    let first_user_instructions = first_turn
+        .user_instructions
+        .as_deref()
+        .expect("first turn should have AGENTS instructions");
+    assert!(first_user_instructions.contains("Turn one agents instructions."));
+
+    let second_turn = session
+        .new_turn_with_sub_id(
+            "sub-2".to_string(),
+            SessionSettingsUpdate {
+                cwd: Some(cwd_two.to_path_buf()),
+                ..Default::default()
+            },
+            None,
+        )
+        .await
+        .expect("second turn should start");
+    let second_user_instructions = second_turn
+        .user_instructions
+        .as_deref()
+        .expect("second turn should have AGENTS instructions");
+    assert!(second_user_instructions.contains("Turn two agents instructions."));
+    assert!(!second_user_instructions.contains("Turn one agents instructions."));
+}
+
+#[tokio::test]
 async fn session_new_fails_when_zsh_fork_enabled_without_zsh_path() {
     let codex_home = tempfile::tempdir().expect("create temp dir");
     let mut config = build_test_config(codex_home.path()).await;

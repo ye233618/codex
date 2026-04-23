@@ -259,11 +259,20 @@ async fn snapshot_model_visible_layout_cwd_change_refreshes_agents() -> Result<(
 
     let requests = responses.requests();
     assert_eq!(requests.len(), 2, "expected two requests");
-    let first_user_texts = requests[0].message_input_texts("user").join("\n");
-    let second_user_texts = requests[1].message_input_texts("user").join("\n");
-    assert!(first_user_texts.contains("Turn one agents instructions."));
-    assert!(second_user_texts.contains("Turn two agents instructions."));
-    assert!(!second_user_texts.contains("Turn one agents instructions."));
+    let first_agents_text = requests[0]
+        .message_input_texts("user")
+        .into_iter()
+        .find(|text| text.starts_with("# AGENTS.md instructions for "))
+        .expect("first request should include AGENTS instructions");
+    let second_agents_text = requests[1]
+        .message_input_texts("user")
+        .into_iter()
+        .rev()
+        .find(|text| text.starts_with("# AGENTS.md instructions for "))
+        .expect("second request should include refreshed AGENTS instructions");
+    assert!(first_agents_text.contains("Turn one agents instructions."));
+    assert!(second_agents_text.contains("Turn two agents instructions."));
+    assert!(!second_agents_text.contains("Turn one agents instructions."));
 
     Ok(())
 }

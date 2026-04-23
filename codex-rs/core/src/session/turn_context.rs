@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents_md::AgentsMdManager;
 use codex_model_provider::SharedModelProvider;
 use codex_model_provider::create_model_provider;
 use codex_protocol::protocol::TurnEnvironmentSelection;
@@ -598,7 +599,16 @@ impl Session {
         let cwd = primary_turn_environment
             .map(|turn_environment| turn_environment.cwd.clone())
             .unwrap_or_else(|| session_configuration.cwd.clone());
+        let mut session_configuration = session_configuration;
         let per_turn_config = Self::build_per_turn_config(&session_configuration, cwd.clone());
+        session_configuration.user_instructions = AgentsMdManager::new(&per_turn_config)
+            .user_instructions(environment.as_deref())
+            .await;
+        {
+            let mut state = self.state.lock().await;
+            state.session_configuration.user_instructions =
+                session_configuration.user_instructions.clone();
+        }
         {
             let mcp_connection_manager = self.services.mcp_connection_manager.read().await;
             mcp_connection_manager.set_approval_policy(&session_configuration.approval_policy);
