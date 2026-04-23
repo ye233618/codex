@@ -2244,10 +2244,25 @@ async fn thread_resume_merges_config_and_host_developer_instructions() -> Result
     let request = requests
         .last()
         .expect("expected request for resumed thread turn");
-    let developer_texts = request.message_input_texts("developer").join("\n");
-    assert!(developer_texts.contains("<app-context>"));
-    assert!(developer_texts.contains("answer in plain human language first"));
-    assert!(developer_texts.contains("config developer policy"));
+    let merged_developer_text = request
+        .message_input_texts("developer")
+        .into_iter()
+        .rev()
+        .find(|text| text.contains("<app-context>"))
+        .expect("merged developer text");
+    assert!(merged_developer_text.contains("<app-context>"));
+    assert!(merged_developer_text.contains("answer in plain human language first"));
+    assert!(merged_developer_text.contains("config developer policy"));
+    let host_idx = merged_developer_text
+        .find("<app-context>")
+        .expect("host prelude");
+    let config_idx = merged_developer_text
+        .find("config developer policy")
+        .expect("config policy");
+    assert!(
+        host_idx < config_idx,
+        "host prelude should appear before config policy"
+    );
 
     Ok(())
 }

@@ -2534,7 +2534,7 @@ impl Session {
         if let Some(user_instructions) = turn_context.user_instructions.as_deref() {
             contextual_user_sections.push(
                 UserInstructions {
-                    text: user_instructions.to_string(),
+                    text: Some(user_instructions.to_string()),
                     directory: turn_context.cwd.to_string_lossy().into_owned(),
                 }
                 .render(),

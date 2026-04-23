@@ -4788,6 +4788,60 @@ async fn build_settings_update_items_refreshes_user_instructions_when_cwd_change
 }
 
 #[tokio::test]
+async fn build_settings_update_items_emits_user_instructions_clear_item_when_removed() {
+    let (session, previous_context) = make_session_and_context().await;
+    let mut previous_context_item = previous_context.to_turn_context_item();
+    previous_context_item.user_instructions = Some("stale agents text".to_string());
+    previous_context_item.cwd = std::path::PathBuf::from("/tmp/old-project");
+    let mut current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    current_context.user_instructions = None;
+    current_context.cwd = codex_utils_absolute_path::AbsolutePathBuf::try_from("/tmp/new-project")
+        .expect("absolute path");
+
+    let items = session
+        .build_settings_update_items(Some(&previous_context_item), &current_context)
+        .await;
+    let user_texts = user_input_texts(&items).join("\n");
+    assert!(user_texts.contains("# AGENTS.md instructions for /tmp/new-project"));
+    assert!(
+        user_texts.contains("No AGENTS.md instructions are currently active for this directory.")
+    );
+    assert!(!user_texts.contains("stale agents text"));
+}
+
+#[tokio::test]
+async fn build_settings_update_items_emits_user_instructions_clear_item_when_blank() {
+    let (session, previous_context) = make_session_and_context().await;
+    let mut previous_context_item = previous_context.to_turn_context_item();
+    previous_context_item.user_instructions = Some("stale agents text".to_string());
+    previous_context_item.cwd = std::path::PathBuf::from("/tmp/old-project");
+    let mut current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    current_context.user_instructions = Some("   ".to_string());
+    current_context.cwd = codex_utils_absolute_path::AbsolutePathBuf::try_from("/tmp/new-project")
+        .expect("absolute path");
+
+    let items = session
+        .build_settings_update_items(Some(&previous_context_item), &current_context)
+        .await;
+    let user_texts = user_input_texts(&items).join("\n");
+    assert!(user_texts.contains("# AGENTS.md instructions for /tmp/new-project"));
+    assert!(
+        user_texts.contains("No AGENTS.md instructions are currently active for this directory.")
+    );
+    assert!(!user_texts.contains("stale agents text"));
+}
+
+#[tokio::test]
 async fn build_initial_context_uses_previous_realtime_state() {
     let (session, mut turn_context) = make_session_and_context().await;
     turn_context.realtime_active = true;

@@ -81,10 +81,11 @@ fn build_developer_instructions_update_item(
 fn render_user_instructions_fragment(directory: String, text: Option<&str>) -> Option<String> {
     text.map(str::trim)
         .filter(|text| !text.is_empty())
+        .map(std::string::ToString::to_string)
         .map(|text| {
             crate::context::UserInstructions {
                 directory,
-                text: text.to_string(),
+                text: Some(text),
             }
             .render()
         })
@@ -100,10 +101,20 @@ fn build_user_instructions_update_item(
             item.user_instructions.as_deref(),
         )
     });
+    let next_directory = next.cwd.display().to_string();
     let next_rendered = render_user_instructions_fragment(
-        next.cwd.display().to_string(),
+        next_directory.clone(),
         next.user_instructions.as_deref(),
-    );
+    )
+    .or_else(|| {
+        previous_rendered.as_ref().map(|_| {
+            crate::context::UserInstructions {
+                directory: next_directory,
+                text: None,
+            }
+            .render()
+        })
+    });
 
     if previous_rendered == next_rendered {
         return None;

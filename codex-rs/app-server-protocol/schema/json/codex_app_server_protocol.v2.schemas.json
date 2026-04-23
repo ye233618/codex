@@ -11873,6 +11873,13 @@
         "ephemeral": {
           "type": "boolean"
         },
+        "hostDeveloperInstructions": {
+          "description": "Host-owned developer prelude appended ahead of resolved config developer instructions. Internal app clients should use this for injected app context instead of changing generic override semantics.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "description": "Configuration overrides for the forked thread, if any.",
           "type": [
@@ -13253,6 +13260,13 @@
             "null"
           ]
         },
+        "hostDeveloperInstructions": {
+          "description": "Host-owned developer prelude appended ahead of resolved config developer instructions. Internal app clients should use this for injected app context instead of changing generic override semantics.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "model": {
           "description": "Configuration overrides for the resumed thread, if any.",
           "type": [
@@ -13540,6 +13554,13 @@
         "ephemeral": {
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "hostDeveloperInstructions": {
+          "description": "Host-owned developer prelude appended ahead of resolved config developer instructions. Internal app clients should use this for injected app context instead of changing generic override semantics.",
+          "type": [
+            "string",
             "null"
           ]
         },

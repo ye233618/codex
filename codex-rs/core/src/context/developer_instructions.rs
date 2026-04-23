@@ -1,5 +1,6 @@
 use super::ContextualUserFragment;
-use codex_protocol::protocol::{DEVELOPER_INSTRUCTIONS_CLOSE_TAG, DEVELOPER_INSTRUCTIONS_OPEN_TAG};
+use codex_protocol::protocol::DEVELOPER_INSTRUCTIONS_CLOSE_TAG;
+use codex_protocol::protocol::DEVELOPER_INSTRUCTIONS_OPEN_TAG;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct DeveloperInstructions {
