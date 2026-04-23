@@ -25,6 +25,7 @@ use crate::context::AvailablePluginsInstructions;
 use crate::context::AvailableSkillsInstructions;
 use crate::context::CollaborationModeInstructions;
 use crate::context::ContextualUserFragment;
+use crate::context::DeveloperInstructions;
 use crate::context::NetworkRuleSaved;
 use crate::context::PermissionsInstructions;
 use crate::context::PersonalitySpecInstructions;
@@ -2427,7 +2428,12 @@ impl Session {
             && let Some(developer_instructions) = turn_context.developer_instructions.as_deref()
             && !developer_instructions.is_empty()
         {
-            developer_sections.push(developer_instructions.to_string());
+            developer_sections.push(
+                DeveloperInstructions {
+                    text: Some(developer_instructions.to_string()),
+                }
+                .render(),
+            );
         }
         // Add developer instructions for memories.
         if turn_context.features.enabled(Feature::MemoryTool)
@@ -2565,7 +2571,10 @@ impl Session {
             && !developer_instructions.is_empty()
             && let Some(guardian_developer_message) =
                 crate::context_manager::updates::build_developer_update_item(vec![
-                    developer_instructions.to_string(),
+                    DeveloperInstructions {
+                        text: Some(developer_instructions.to_string()),
+                    }
+                    .render(),
                 ])
         {
             items.push(guardian_developer_message);

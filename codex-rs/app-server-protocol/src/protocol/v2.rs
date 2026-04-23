@@ -3066,6 +3066,11 @@ pub struct ThreadStartParams {
     pub service_name: Option<String>,
     #[ts(optional = nullable)]
     pub base_instructions: Option<String>,
+    /// Host-owned developer prelude appended ahead of resolved config
+    /// developer instructions. Internal app clients should use this for
+    /// injected app context instead of changing generic override semantics.
+    #[ts(optional = nullable)]
+    pub host_developer_instructions: Option<String>,
     #[ts(optional = nullable)]
     pub developer_instructions: Option<String>,
     #[ts(optional = nullable)]
@@ -3189,6 +3194,11 @@ pub struct ThreadResumeParams {
     pub config: Option<HashMap<String, serde_json::Value>>,
     #[ts(optional = nullable)]
     pub base_instructions: Option<String>,
+    /// Host-owned developer prelude appended ahead of resolved config
+    /// developer instructions. Internal app clients should use this for
+    /// injected app context instead of changing generic override semantics.
+    #[ts(optional = nullable)]
+    pub host_developer_instructions: Option<String>,
     #[ts(optional = nullable)]
     pub developer_instructions: Option<String>,
     #[ts(optional = nullable)]
@@ -3269,6 +3279,11 @@ pub struct ThreadForkParams {
     pub config: Option<HashMap<String, serde_json::Value>>,
     #[ts(optional = nullable)]
     pub base_instructions: Option<String>,
+    /// Host-owned developer prelude appended ahead of resolved config
+    /// developer instructions. Internal app clients should use this for
+    /// injected app context instead of changing generic override semantics.
+    #[ts(optional = nullable)]
+    pub host_developer_instructions: Option<String>,
     #[ts(optional = nullable)]
     pub developer_instructions: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

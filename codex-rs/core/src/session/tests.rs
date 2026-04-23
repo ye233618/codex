@@ -4701,6 +4701,93 @@ async fn build_settings_update_items_uses_previous_turn_settings_for_realtime_en
 }
 
 #[tokio::test]
+async fn build_settings_update_items_emits_developer_instructions_item_when_changed() {
+    let (session, previous_context) = make_session_and_context().await;
+    let mut previous_context_item = previous_context.to_turn_context_item();
+    previous_context_item.developer_instructions = Some("old developer policy".to_string());
+    let mut current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    current_context.developer_instructions = Some("new developer policy".to_string());
+
+    let items = session
+        .build_settings_update_items(Some(&previous_context_item), &current_context)
+        .await;
+    let developer_texts = developer_input_texts(&items).join("\n");
+    assert!(developer_texts.contains("new developer policy"));
+    assert!(!developer_texts.contains("old developer policy"));
+}
+
+#[tokio::test]
+async fn build_settings_update_items_emits_developer_instructions_clear_item_when_removed() {
+    let (session, previous_context) = make_session_and_context().await;
+    let mut previous_context_item = previous_context.to_turn_context_item();
+    previous_context_item.developer_instructions = Some("stale developer policy".to_string());
+    let mut current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    current_context.developer_instructions = None;
+
+    let items = session
+        .build_settings_update_items(Some(&previous_context_item), &current_context)
+        .await;
+    let developer_texts = developer_input_texts(&items).join("\n");
+    assert!(developer_texts.contains("No additional developer instructions are currently active."));
+}
+
+#[tokio::test]
+async fn build_settings_update_items_emits_user_instructions_item_when_changed() {
+    let (session, previous_context) = make_session_and_context().await;
+    let mut previous_context_item = previous_context.to_turn_context_item();
+    previous_context_item.user_instructions = Some("old agents text".to_string());
+    let mut current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    current_context.user_instructions = Some("new agents text".to_string());
+
+    let items = session
+        .build_settings_update_items(Some(&previous_context_item), &current_context)
+        .await;
+    let user_texts = user_input_texts(&items).join("\n");
+    assert!(user_texts.contains("# AGENTS.md instructions for "));
+    assert!(user_texts.contains("new agents text"));
+    assert!(!user_texts.contains("old agents text"));
+}
+
+#[tokio::test]
+async fn build_settings_update_items_refreshes_user_instructions_when_cwd_changes_with_same_text() {
+    let (session, previous_context) = make_session_and_context().await;
+    let mut previous_context_item = previous_context.to_turn_context_item();
+    previous_context_item.user_instructions = Some("same agents text".to_string());
+    previous_context_item.cwd = std::path::PathBuf::from("/tmp/old-project");
+    let mut current_context = previous_context
+        .with_model(
+            previous_context.model_info.slug.clone(),
+            &session.services.models_manager,
+        )
+        .await;
+    current_context.user_instructions = Some("same agents text".to_string());
+    current_context.cwd = codex_utils_absolute_path::AbsolutePathBuf::try_from("/tmp/new-project")
+        .expect("absolute path");
+
+    let items = session
+        .build_settings_update_items(Some(&previous_context_item), &current_context)
+        .await;
+    let user_texts = user_input_texts(&items).join("\n");
+    assert!(user_texts.contains("# AGENTS.md instructions for /tmp/new-project"));
+    assert!(!user_texts.contains("# AGENTS.md instructions for /tmp/old-project"));
+}
+
+#[tokio::test]
 async fn build_initial_context_uses_previous_realtime_state() {
     let (session, mut turn_context) = make_session_and_context().await;
     turn_context.realtime_active = true;

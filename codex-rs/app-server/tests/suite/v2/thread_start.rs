@@ -19,6 +19,9 @@ use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStartedNotification;
 use codex_app_server_protocol::ThreadStatus;
 use codex_app_server_protocol::ThreadStatusChangedNotification;
+use codex_app_server_protocol::TurnStartParams;
+use codex_app_server_protocol::TurnStartResponse;
+use codex_app_server_protocol::UserInput;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_core::config::set_project_trust_level;
 use codex_core::config_loader::project_trust_key;
@@ -28,6 +31,8 @@ use codex_login::REFRESH_TOKEN_URL_OVERRIDE_ENV_VAR;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::config_types::TrustLevel;
 use codex_protocol::openai_models::ReasoningEffort;
+use core_test_support::responses;
+use core_test_support::skip_if_no_network;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
@@ -851,6 +856,75 @@ model_reasoning_effort = "high"
     Ok(())
 }
 
+#[tokio::test]
+async fn thread_start_merges_config_and_host_developer_instructions() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let body = responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_assistant_message("msg-1", "Done"),
+        responses::ev_completed("resp-1"),
+    ]);
+    let response_mock = responses::mount_sse_once(&server, body).await;
+
+    let codex_home = TempDir::new()?;
+    create_config_toml_with_developer_instructions(
+        codex_home.path(),
+        &server.uri(),
+        "config developer policy",
+    )?;
+
+    let mut mcp = McpProcess::new(codex_home.path()).await?;
+    timeout(DEFAULT_READ_TIMEOUT, mcp.initialize()).await??;
+
+    let thread_req = mcp
+        .send_thread_start_request(ThreadStartParams {
+            host_developer_instructions: Some(
+                "<app-context>\nanswer in plain human language first".to_string(),
+            ),
+            ..Default::default()
+        })
+        .await?;
+    let thread_resp: JSONRPCResponse = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(thread_req)),
+    )
+    .await??;
+    let ThreadStartResponse { thread, .. } = to_response::<ThreadStartResponse>(thread_resp)?;
+
+    let turn_req = mcp
+        .send_turn_start_request(TurnStartParams {
+            thread_id: thread.id,
+            input: vec![UserInput::Text {
+                text: "Hello".to_string(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    let turn_resp: JSONRPCResponse = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_response_message(RequestId::Integer(turn_req)),
+    )
+    .await??;
+    let _turn: TurnStartResponse = to_response::<TurnStartResponse>(turn_resp)?;
+
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+
+    let request = response_mock.single_request();
+    let developer_texts = request.message_input_texts("developer").join("\n");
+    assert!(developer_texts.contains("<app-context>"));
+    assert!(developer_texts.contains("answer in plain human language first"));
+    assert!(developer_texts.contains("config developer policy"));
+
+    Ok(())
+}
+
 fn create_config_toml_without_approval_policy(
     codex_home: &Path,
     server_uri: &str,
@@ -860,14 +934,44 @@ fn create_config_toml_without_approval_policy(
     )
 }
 
+fn create_config_toml_with_developer_instructions(
+    codex_home: &Path,
+    server_uri: &str,
+    developer_instructions: &str,
+) -> std::io::Result<()> {
+    create_config_toml_with_optional_approval_policy_and_developer_instructions(
+        codex_home,
+        server_uri,
+        /*approval_policy*/ None,
+        Some(developer_instructions),
+    )
+}
+
 fn create_config_toml_with_optional_approval_policy(
     codex_home: &Path,
     server_uri: &str,
     approval_policy: Option<&str>,
 ) -> std::io::Result<()> {
+    create_config_toml_with_optional_approval_policy_and_developer_instructions(
+        codex_home,
+        server_uri,
+        approval_policy,
+        None,
+    )
+}
+
+fn create_config_toml_with_optional_approval_policy_and_developer_instructions(
+    codex_home: &Path,
+    server_uri: &str,
+    approval_policy: Option<&str>,
+    developer_instructions: Option<&str>,
+) -> std::io::Result<()> {
     let config_toml = codex_home.join("config.toml");
     let approval_policy = approval_policy
         .map(|policy| format!("approval_policy = \"{policy}\"\n"))
+        .unwrap_or_default();
+    let developer_instructions = developer_instructions
+        .map(|instructions| format!("developer_instructions = \"{instructions}\"\n"))
         .unwrap_or_default();
     std::fs::write(
         config_toml,
@@ -875,6 +979,7 @@ fn create_config_toml_with_optional_approval_policy(
             r#"
 model = "mock-model"
 {approval_policy}sandbox_mode = "read-only"
+{developer_instructions}
 
 model_provider = "mock_provider"
 

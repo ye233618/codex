@@ -1,5 +1,6 @@
 use crate::context::CollaborationModeInstructions;
 use crate::context::ContextualUserFragment;
+use crate::context::DeveloperInstructions;
 use crate::context::EnvironmentContext;
 use crate::context::ModelSwitchInstructions;
 use crate::context::PermissionsInstructions;
@@ -37,6 +38,78 @@ fn build_environment_update_item(
     Some(ContextualUserFragment::into(
         EnvironmentContext::diff_from_turn_context_item(prev, &next_context),
     ))
+}
+
+fn render_developer_instructions_fragment(
+    text: Option<&str>,
+    previous_had_value: bool,
+) -> Option<String> {
+    let text = text
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+    if text.is_none() && !previous_had_value {
+        return None;
+    }
+    Some(DeveloperInstructions { text }.render())
+}
+
+fn build_developer_instructions_update_item(
+    previous: Option<&TurnContextItem>,
+    next: &TurnContext,
+) -> Option<String> {
+    let previous_had_value = previous
+        .and_then(|item| item.developer_instructions.as_deref())
+        .is_some();
+    let previous_rendered = previous.and_then(|item| {
+        render_developer_instructions_fragment(
+            item.developer_instructions.as_deref(),
+            previous_had_value,
+        )
+    });
+    let next_rendered = render_developer_instructions_fragment(
+        next.developer_instructions.as_deref(),
+        previous_had_value,
+    );
+    if previous_rendered == next_rendered {
+        None
+    } else {
+        next_rendered
+    }
+}
+
+fn render_user_instructions_fragment(directory: String, text: Option<&str>) -> Option<String> {
+    text.map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            crate::context::UserInstructions {
+                directory,
+                text: text.to_string(),
+            }
+            .render()
+        })
+}
+
+fn build_user_instructions_update_item(
+    previous: Option<&TurnContextItem>,
+    next: &TurnContext,
+) -> Option<ResponseItem> {
+    let previous_rendered = previous.and_then(|item| {
+        render_user_instructions_fragment(
+            item.cwd.display().to_string(),
+            item.user_instructions.as_deref(),
+        )
+    });
+    let next_rendered = render_user_instructions_fragment(
+        next.cwd.display().to_string(),
+        next.user_instructions.as_deref(),
+    );
+
+    if previous_rendered == next_rendered {
+        return None;
+    }
+
+    next_rendered.and_then(|text| build_contextual_user_message(vec![text]))
 }
 
 fn build_permissions_update_item(
@@ -220,6 +293,7 @@ pub(crate) fn build_settings_update_items(
         // any other context diffs on this turn.
         build_model_instructions_update_item(previous_turn_settings, next),
         build_permissions_update_item(previous, next, exec_policy),
+        build_developer_instructions_update_item(previous, next),
         build_collaboration_mode_update_item(previous, next),
         build_realtime_update_item(previous, previous_turn_settings, next),
         build_personality_update_item(previous, next, personality_feature_enabled),
@@ -228,9 +302,13 @@ pub(crate) fn build_settings_update_items(
     .flatten()
     .collect();
 
-    let mut items = Vec::with_capacity(2);
+    let user_instructions_message = build_user_instructions_update_item(previous, next);
+    let mut items = Vec::with_capacity(3);
     if let Some(developer_message) = build_developer_update_item(developer_update_sections) {
         items.push(developer_message);
+    }
+    if let Some(user_instructions_message) = user_instructions_message {
+        items.push(user_instructions_message);
     }
     if let Some(contextual_user_message) = contextual_user_message {
         items.push(contextual_user_message);

@@ -2337,6 +2337,7 @@ impl CodexMessageProcessor {
             config,
             service_name,
             base_instructions,
+            host_developer_instructions,
             developer_instructions,
             dynamic_tools,
             mock_experimental_field: _mock_experimental_field,
@@ -2381,6 +2382,7 @@ impl CodexMessageProcessor {
                 app_server_client_version,
                 config,
                 typesafe_overrides,
+                host_developer_instructions,
                 dynamic_tools,
                 session_start_source,
                 persist_extended_history,
@@ -2455,6 +2457,7 @@ impl CodexMessageProcessor {
         app_server_client_version: Option<String>,
         config_overrides: Option<HashMap<String, serde_json::Value>>,
         typesafe_overrides: ConfigOverrides,
+        host_developer_instructions: Option<String>,
         dynamic_tools: Option<Vec<ApiDynamicToolSpec>>,
         session_start_source: Option<codex_app_server_protocol::ThreadStartSource>,
         persist_extended_history: bool,
@@ -2559,6 +2562,11 @@ impl CodexMessageProcessor {
                 }
             };
         }
+
+        config.developer_instructions = Self::compose_host_and_config_developer_instructions(
+            host_developer_instructions.as_deref(),
+            config.developer_instructions.as_deref(),
+        );
 
         let instruction_sources = Self::instruction_sources_from_config(&config).await;
         let dynamic_tools = dynamic_tools.unwrap_or_default();
@@ -2774,6 +2782,25 @@ impl CodexMessageProcessor {
             developer_instructions,
             personality,
             ..Default::default()
+        }
+    }
+
+    fn compose_host_and_config_developer_instructions(
+        host_developer_instructions: Option<&str>,
+        config_developer_instructions: Option<&str>,
+    ) -> Option<String> {
+        let host_developer_instructions = host_developer_instructions
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+        let config_developer_instructions = config_developer_instructions
+            .map(str::trim)
+            .filter(|text| !text.is_empty());
+
+        match (host_developer_instructions, config_developer_instructions) {
+            (Some(host), Some(config)) => Some(format!("{host}\n\n{config}")),
+            (Some(host), None) => Some(host.to_string()),
+            (None, Some(config)) => Some(config.to_string()),
+            (None, None) => None,
         }
     }
 
@@ -4285,6 +4312,7 @@ impl CodexMessageProcessor {
             sandbox,
             config: mut request_overrides,
             base_instructions,
+            host_developer_instructions,
             developer_instructions,
             personality,
             persist_extended_history,
@@ -4342,6 +4370,11 @@ impl CodexMessageProcessor {
                 return;
             }
         };
+        let mut config = config;
+        config.developer_instructions = Self::compose_host_and_config_developer_instructions(
+            host_developer_instructions.as_deref(),
+            config.developer_instructions.as_deref(),
+        );
 
         let fallback_model_provider = config.model_provider_id.clone();
         let instruction_sources = Self::instruction_sources_from_config(&config).await;
@@ -4815,6 +4848,7 @@ impl CodexMessageProcessor {
             sandbox,
             config: cli_overrides,
             base_instructions,
+            host_developer_instructions,
             developer_instructions,
             ephemeral,
             persist_extended_history,
@@ -4914,6 +4948,11 @@ impl CodexMessageProcessor {
                 return;
             }
         };
+        let mut config = config;
+        config.developer_instructions = Self::compose_host_and_config_developer_instructions(
+            host_developer_instructions.as_deref(),
+            config.developer_instructions.as_deref(),
+        );
 
         let fallback_model_provider = config.model_provider_id.clone();
         let instruction_sources = Self::instruction_sources_from_config(&config).await;
@@ -10196,6 +10235,7 @@ mod tests {
             sandbox: None,
             config: None,
             base_instructions: None,
+            host_developer_instructions: None,
             developer_instructions: None,
             personality: None,
             persist_extended_history: false,

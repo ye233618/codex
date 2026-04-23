@@ -91,6 +91,11 @@ Fetch the built-in collaboration mode presets with `collaborationMode/list`. Thi
 
 When sending `turn/start` with `collaborationMode`, `settings.developer_instructions: null` means "use built-in instructions for the selected mode".
 
+For app-hosted thread lifecycle requests (`thread/start`, `thread/resume`, `thread/fork`):
+
+- `developer_instructions` keeps its normal override semantics.
+- `hostDeveloperInstructions` is reserved for host-owned app prelude text that should be prepended ahead of resolved config developer instructions without changing the generic override contract.
+
 ## Event stream
 
 While a conversation runs, the server sends notifications:

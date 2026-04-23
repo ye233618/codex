@@ -2138,9 +2138,146 @@ async fn thread_resume_accepts_personality_override() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn thread_resume_merges_config_and_host_developer_instructions() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let first_body = responses::sse(vec![
+        responses::ev_response_created("resp-1"),
+        responses::ev_assistant_message("msg-1", "Done"),
+        responses::ev_completed("resp-1"),
+    ]);
+    let second_body = responses::sse(vec![
+        responses::ev_response_created("resp-2"),
+        responses::ev_assistant_message("msg-2", "Done"),
+        responses::ev_completed("resp-2"),
+    ]);
+    let response_mock = responses::mount_sse_sequence(&server, vec![first_body, second_body]).await;
+
+    let codex_home = TempDir::new()?;
+    create_config_toml_with_developer_instructions(
+        codex_home.path(),
+        &server.uri(),
+        "config developer policy",
+    )?;
+
+    let mut primary = McpProcess::new(codex_home.path()).await?;
+    timeout(DEFAULT_READ_TIMEOUT, primary.initialize()).await??;
+
+    let start_id = primary
+        .send_thread_start_request(ThreadStartParams {
+            model: Some("gpt-5.3-codex".to_string()),
+            ..Default::default()
+        })
+        .await?;
+    let start_resp: JSONRPCResponse = timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_stream_until_response_message(RequestId::Integer(start_id)),
+    )
+    .await??;
+    let ThreadStartResponse { thread, .. } = to_response::<ThreadStartResponse>(start_resp)?;
+
+    let materialize_id = primary
+        .send_turn_start_request(TurnStartParams {
+            thread_id: thread.id.clone(),
+            input: vec![UserInput::Text {
+                text: "seed history".to_string(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_stream_until_response_message(RequestId::Integer(materialize_id)),
+    )
+    .await??;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        primary.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+
+    let mut secondary = McpProcess::new(codex_home.path()).await?;
+    timeout(DEFAULT_READ_TIMEOUT, secondary.initialize()).await??;
+
+    let resume_id = secondary
+        .send_thread_resume_request(ThreadResumeParams {
+            thread_id: thread.id,
+            model: Some("gpt-5.3-codex".to_string()),
+            host_developer_instructions: Some(
+                "<app-context>\nanswer in plain human language first".to_string(),
+            ),
+            ..Default::default()
+        })
+        .await?;
+    let resume_resp: JSONRPCResponse = timeout(
+        DEFAULT_READ_TIMEOUT,
+        secondary.read_stream_until_response_message(RequestId::Integer(resume_id)),
+    )
+    .await??;
+    let resume: ThreadResumeResponse = to_response::<ThreadResumeResponse>(resume_resp)?;
+
+    let turn_id = secondary
+        .send_turn_start_request(TurnStartParams {
+            thread_id: resume.thread.id,
+            input: vec![UserInput::Text {
+                text: "Hello".to_string(),
+                text_elements: Vec::new(),
+            }],
+            ..Default::default()
+        })
+        .await?;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        secondary.read_stream_until_response_message(RequestId::Integer(turn_id)),
+    )
+    .await??;
+    timeout(
+        DEFAULT_READ_TIMEOUT,
+        secondary.read_stream_until_notification_message("turn/completed"),
+    )
+    .await??;
+
+    let requests = response_mock.requests();
+    let request = requests
+        .last()
+        .expect("expected request for resumed thread turn");
+    let developer_texts = request.message_input_texts("developer").join("\n");
+    assert!(developer_texts.contains("<app-context>"));
+    assert!(developer_texts.contains("answer in plain human language first"));
+    assert!(developer_texts.contains("config developer policy"));
+
+    Ok(())
+}
+
 // Helper to create a config.toml pointing at the mock model server.
 fn create_config_toml(codex_home: &std::path::Path, server_uri: &str) -> std::io::Result<()> {
+    create_config_toml_with_optional_developer_instructions(codex_home, server_uri, None)
+}
+
+fn create_config_toml_with_developer_instructions(
+    codex_home: &std::path::Path,
+    server_uri: &str,
+    developer_instructions: &str,
+) -> std::io::Result<()> {
+    create_config_toml_with_optional_developer_instructions(
+        codex_home,
+        server_uri,
+        Some(developer_instructions),
+    )
+}
+
+fn create_config_toml_with_optional_developer_instructions(
+    codex_home: &std::path::Path,
+    server_uri: &str,
+    developer_instructions: Option<&str>,
+) -> std::io::Result<()> {
     let config_toml = codex_home.join("config.toml");
+    let developer_instructions = developer_instructions
+        .map(|instructions| format!("developer_instructions = \"{instructions}\"\n"))
+        .unwrap_or_default();
     std::fs::write(
         config_toml,
         format!(
@@ -2148,6 +2285,7 @@ fn create_config_toml(codex_home: &std::path::Path, server_uri: &str) -> std::io
 model = "gpt-5.3-codex"
 approval_policy = "never"
 sandbox_mode = "read-only"
+{developer_instructions}
 
 model_provider = "mock_provider"
 
