@@ -57,6 +57,8 @@ use tracing_subscriber::layer::SubscriberExt;
 use wiremock::MockServer;
 
 const TEST_CONNECTION_ID: ConnectionId = ConnectionId(7);
+#[cfg(windows)]
+const TRACING_TEST_STACK_SIZE: usize = 32 * 1024 * 1024;
 
 struct TestTracing {
     exporter: InMemorySpanExporter,
@@ -568,9 +570,33 @@ where
     spans.into_iter().skip(baseline_len).collect()
 }
 
+#[cfg(not(windows))]
 #[tokio::test(flavor = "current_thread")]
 #[serial(app_server_tracing)]
 async fn thread_start_jsonrpc_span_exports_server_span_and_parents_children() -> Result<()> {
+    thread_start_jsonrpc_span_exports_server_span_and_parents_children_body().await
+}
+
+#[cfg(windows)]
+#[test]
+#[serial(app_server_tracing)]
+fn thread_start_jsonrpc_span_exports_server_span_and_parents_children() -> Result<()> {
+    std::thread::Builder::new()
+        .name("thread_start_jsonrpc_span_exports".to_string())
+        .stack_size(TRACING_TEST_STACK_SIZE)
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build test runtime");
+            runtime
+                .block_on(thread_start_jsonrpc_span_exports_server_span_and_parents_children_body())
+        })?
+        .join()
+        .expect("tracing test thread panicked")
+}
+
+async fn thread_start_jsonrpc_span_exports_server_span_and_parents_children_body() -> Result<()> {
     let mut harness = TracingHarness::new().await?;
 
     let RemoteTrace {
@@ -688,9 +714,32 @@ async fn remote_control_origin_rejects_device_key_requests() -> Result<()> {
     Ok(())
 }
 
+#[cfg(not(windows))]
 #[tokio::test(flavor = "current_thread")]
 #[serial(app_server_tracing)]
 async fn turn_start_jsonrpc_span_parents_core_turn_spans() -> Result<()> {
+    turn_start_jsonrpc_span_parents_core_turn_spans_body().await
+}
+
+#[cfg(windows)]
+#[test]
+#[serial(app_server_tracing)]
+fn turn_start_jsonrpc_span_parents_core_turn_spans() -> Result<()> {
+    std::thread::Builder::new()
+        .name("turn_start_jsonrpc_span_parents".to_string())
+        .stack_size(TRACING_TEST_STACK_SIZE)
+        .spawn(|| {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build test runtime");
+            runtime.block_on(turn_start_jsonrpc_span_parents_core_turn_spans_body())
+        })?
+        .join()
+        .expect("tracing test thread panicked")
+}
+
+async fn turn_start_jsonrpc_span_parents_core_turn_spans_body() -> Result<()> {
     let mut harness = TracingHarness::new().await?;
     let thread_start_response = harness.start_thread(/*request_id*/ 2, /*trace*/ None).await;
     let thread_id = thread_start_response.thread.id.clone();
